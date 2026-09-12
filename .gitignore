@@ -1,0 +1,13 @@
+# Ignore Datasets and Zip files
+dataset/
+*.zip
+
+# Ignore Virtual Environment
+venv/
+
+# Ignore Python Cache files
+__pycache__/
+*.pyc
+
+# Ignore Model Outputs and Weights
+outputs/
