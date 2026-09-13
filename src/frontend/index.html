@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Road Extraction</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 0; display: flex; height: 100vh; }
+        #sidebar { width: 350px; padding: 20px; background-color: #f8f9fa; box-shadow: 2px 0 5px rgba(0,0,0,0.1); z-index: 1000; }
+        #map { flex-grow: 1; height: 100%; }
+        h2 { margin-top: 0; color: #333; }
+        .upload-container { margin-top: 20px; }
+        input[type="file"] { width: 100%; padding: 10px 0; }
+        button { width: 100%; padding: 12px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; margin-top: 10px; }
+        button:hover { background-color: #0056b3; }
+        button:disabled { background-color: #cccccc; cursor: not-allowed; }
+        #status { margin-top: 15px; font-weight: bold; color: #555; }
+    </style>
+</head>
+<body>
+
+    <div id="sidebar">
+        <h2>GeoAI Road Extractor</h2>
+        <p>Upload a satellite image to automatically extract vector road networks using a U-Net architecture.</p>
+        
+        <div class="upload-container">
+            <input type="file" id="imageInput" accept="image/jpeg, image/png, image/tiff">
+            <button id="extractBtn" onclick="processImage()">Extract Roads</button>
+        </div>
+        
+        <div id="status"></div>
+    </div>
+
+    <div id="map"></div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // Initialize the map (Centered roughly on Mumbai, aligning with our mocked bounding box)
+        const map = L.map('map').setView([19.065, 72.865], 14);
+        
+        // Add OpenStreetMap base layer
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '© OpenStreetMap contributors'
+        }).addTo(map);
+
+        let geojsonLayer = null;
+
+        async function processImage() {
+            const fileInput = document.getElementById('imageInput');
+            const statusDiv = document.getElementById('status');
+            const btn = document.getElementById('extractBtn');
+
+            if (fileInput.files.length === 0) {
+                statusDiv.innerText = "Please select an image first.";
+                statusDiv.style.color = "red";
+                return;
+            }
+
+            const file = fileInput.files[0];
+            const formData = new FormData();
+            formData.append("file", file);
+
+            // Update UI to show processing state
+            btn.disabled = true;
+            btn.innerText = "Processing via AI...";
+            statusDiv.innerText = "Running inference & skeletonization. Please wait...";
+            statusDiv.style.color = "#007bff";
+
+            try {
+                // Send the image to our FastAPI backend
+                const response = await fetch('/extract-roads/', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!response.ok) {
+                    throw new Error(`Server returned ${response.status}`);
+                }
+
+                const geojsonData = await response.json();
+
+                // Remove previous roads if they exist
+                if (geojsonLayer) {
+                    map.removeLayer(geojsonLayer);
+                }
+
+                // Add the new GeoJSON vector data to the map
+                geojsonLayer = L.geoJSON(geojsonData, {
+                    style: {
+                        color: "#ff0000",
+                        weight: 4,
+                        opacity: 0.8
+                    }
+                }).addTo(map);
+
+                // Auto-zoom the map to fit the extracted roads
+                map.fitBounds(geojsonLayer.getBounds());
+
+                statusDiv.innerText = "Extraction complete!";
+                statusDiv.style.color = "green";
+                
+            } catch (error) {
+                console.error("Error:", error);
+                statusDiv.innerText = "Extraction failed. See console for details.";
+                statusDiv.style.color = "red";
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "Extract Roads";
+            }
+        }
+    </script>
+</body>
+</html>
