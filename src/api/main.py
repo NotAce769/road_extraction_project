@@ -8,7 +8,19 @@ import json
 from .inference import ONNXRoadExtractor
 from .utils import mask_to_geojson
 
+from fastapi.middleware.cors import CORSMiddleware
+
 app = FastAPI(title="GeoAI Road Extractor API", version="1.0")
+
+# Allow browsers to accept data from this API
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"], 
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 extractor = ONNXRoadExtractor(model_path="./outputs/hybrid_model.onnx")
 
 @app.post("/extract-roads/")

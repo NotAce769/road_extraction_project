@@ -3,114 +3,127 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Road Extraction</title>
+    <title>GeoAI Road Extraction Map</title>
     
-    <!-- Leaflet CSS -->
+    <!-- Leaflet CSS & JS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; padding: 0; display: flex; height: 100vh; }
-        #sidebar { width: 350px; padding: 20px; background-color: #f8f9fa; box-shadow: 2px 0 5px rgba(0,0,0,0.1); z-index: 1000; }
-        #map { flex-grow: 1; height: 100%; }
-        h2 { margin-top: 0; color: #333; }
-        .upload-container { margin-top: 20px; }
-        input[type="file"] { width: 100%; padding: 10px 0; }
-        button { width: 100%; padding: 12px; background-color: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; margin-top: 10px; }
+        body, html { margin: 0; padding: 0; height: 100%; font-family: sans-serif; }
+        #map { height: 100vh; width: 100vw; }
+        
+        /* Floating Control Panel */
+        #control-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 1000;
+            background: rgba(255, 255, 255, 0.95);
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            width: 300px;
+        }
+        
+        input, button {
+            width: 100%;
+            margin-top: 10px;
+            padding: 8px;
+            box-sizing: border-box;
+        }
+        
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        
         button:hover { background-color: #0056b3; }
-        button:disabled { background-color: #cccccc; cursor: not-allowed; }
-        #status { margin-top: 15px; font-weight: bold; color: #555; }
+        #status { margin-top: 10px; font-size: 0.9em; color: #333; }
     </style>
 </head>
 <body>
 
-    <div id="sidebar">
-        <h2>GeoAI Road Extractor</h2>
-        <p>Upload a satellite image to automatically extract vector road networks using a U-Net architecture.</p>
+    <div id="control-panel">
+        <h3>GeoAI Vectorizer</h3>
+        <label>1. Select Satellite Image:</label>
+        <input type="file" id="imageInput" accept="image/*">
         
-        <div class="upload-container">
-            <input type="file" id="imageInput" accept="image/jpeg, image/png, image/tiff">
-            <button id="extractBtn" onclick="processImage()">Extract Roads</button>
-        </div>
+        <label>2. Bounding Box (min_lon, min_lat, max_lon, max_lat):</label>
+        <input type="text" id="bboxInput" value="72.82, 18.96, 72.84, 18.98">
         
-        <div id="status"></div>
+        <button onclick="extractRoads()">Extract & Map Roads</button>
+        <div id="status">Ready.</div>
     </div>
 
+    <!-- The Map Container -->
     <div id="map"></div>
 
-    <!-- Leaflet JS -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
-        // Initialize the map (Centered roughly on Mumbai, aligning with our mocked bounding box)
-        const map = L.map('map').setView([19.065, 72.865], 14);
-        
-        // Add OpenStreetMap base layer
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            attribution: '© OpenStreetMap contributors'
+        // Initialize Map centered on Mumbai (using your default bbox)
+        const map = L.map('map').setView([18.97, 72.83], 15);
+
+        // Load Esri High-Resolution Satellite Imagery
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+            attribution: 'Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community'
         }).addTo(map);
 
-        let geojsonLayer = null;
+        let currentGeoJsonLayer = null;
 
-        async function processImage() {
-            const fileInput = document.getElementById('imageInput');
+        async function extractRoads() {
+            const fileInput = document.getElementById('imageInput').files[0];
+            const bboxInput = document.getElementById('bboxInput').value;
             const statusDiv = document.getElementById('status');
-            const btn = document.getElementById('extractBtn');
 
-            if (fileInput.files.length === 0) {
-                statusDiv.innerText = "Please select an image first.";
-                statusDiv.style.color = "red";
+            if (!fileInput) {
+                alert("Please select an image first.");
                 return;
             }
 
-            const file = fileInput.files[0];
-            const formData = new FormData();
-            formData.append("file", file);
+            statusDiv.innerHTML = "Processing via ONNX Model... <br>(This may take a few seconds)";
 
-            // Update UI to show processing state
-            btn.disabled = true;
-            btn.innerText = "Processing via AI...";
-            statusDiv.innerText = "Running inference & skeletonization. Please wait...";
-            statusDiv.style.color = "#007bff";
+            const formData = new FormData();
+            formData.append("file", fileInput);
+            formData.append("bbox", bboxInput);
 
             try {
-                // Send the image to our FastAPI backend
-                const response = await fetch('/extract-roads/', {
-                    method: 'POST',
+                const response = await fetch("http://localhost:8000/extract-roads/", {
+                    method: "POST",
                     body: formData
                 });
 
                 if (!response.ok) {
-                    throw new Error(`Server returned ${response.status}`);
+                    const err = await response.json();
+                    throw new Error(err.detail || "Server error");
                 }
 
-                const geojsonData = await response.json();
-
-                // Remove previous roads if they exist
-                if (geojsonLayer) {
-                    map.removeLayer(geojsonLayer);
+                const result = await response.json();
+                
+                // Remove previous vectors if they exist
+                if (currentGeoJsonLayer) {
+                    map.removeLayer(currentGeoJsonLayer);
                 }
 
-                // Add the new GeoJSON vector data to the map
-                geojsonLayer = L.geoJSON(geojsonData, {
+                // Render the new GeoJSON data on the map
+                currentGeoJsonLayer = L.geoJSON(result.data, {
                     style: {
-                        color: "#ff0000",
-                        weight: 4,
+                        color: "#ff0055", // Neon red for high visibility against satellite
+                        weight: 3,
                         opacity: 0.8
                     }
                 }).addTo(map);
 
-                // Auto-zoom the map to fit the extracted roads
-                map.fitBounds(geojsonLayer.getBounds());
+                // Auto-zoom map to fit the newly extracted road vectors
+                map.fitBounds(currentGeoJsonLayer.getBounds());
+                statusDiv.innerHTML = "✅ Extraction complete.";
 
-                statusDiv.innerText = "Extraction complete!";
-                statusDiv.style.color = "green";
-                
             } catch (error) {
                 console.error("Error:", error);
-                statusDiv.innerText = "Extraction failed. See console for details.";
-                statusDiv.style.color = "red";
-            } finally {
-                btn.disabled = false;
-                btn.innerText = "Extract Roads";
+                statusDiv.innerHTML = "❌ Error: " + error.message;
             }
         }
     </script>
