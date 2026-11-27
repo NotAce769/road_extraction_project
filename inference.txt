@@ -1,0 +1,84 @@
+def get_patch_transforms():
+    return A.Compose([
+        A.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
+        ToTensorV2(),
+    ])
+
+def run_live_inference(image_name):
+    image_path = os.path.join(DATA_DIR, image_name)
+    mask_path = image_path.replace('_sat.jpg', '_mask.png')
+    
+    original_image = cv2.imread(image_path)
+    original_image = cv2.cvtColor(original_image, cv2.COLOR_BGR2RGB)
+    
+    gt_mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+    _, gt_mask = cv2.threshold(gt_mask, 127, 255, cv2.THRESH_BINARY)
+    
+    h, w, _ = original_image.shape
+    patch_size = 256
+    full_prob_map = np.zeros((h, w), dtype=np.float32)
+    patch_transforms = get_patch_transforms()
+    
+    # --- SLIDING WINDOW TILING ---
+    for y in range(0, h, patch_size):
+        for x in range(0, w, patch_size):
+            patch = original_image[y:y+patch_size, x:x+patch_size, :]
+            
+            valid_h, valid_w, _ = patch.shape
+            if valid_h != patch_size or valid_w != patch_size:
+                padded_patch = np.zeros((patch_size, patch_size, 3), dtype=np.uint8)
+                padded_patch[:valid_h, :valid_w, :] = patch
+                patch = padded_patch
+                
+            input_tensor = patch_transforms(image=patch)["image"].unsqueeze(0).to(DEVICE)
+            
+            with torch.no_grad():
+                raw_pred = model(input_tensor)
+                # Store the raw probability, not the binary threshold yet
+                prob_map = torch.sigmoid(raw_pred).squeeze().cpu().numpy()
+                
+            full_prob_map[y:y+valid_h, x:x+valid_w] = prob_map[:valid_h, :valid_w]
+            
+  # --- ULTRA-SENSITIVE POST-PROCESSING ---
+    # 1. Drop the threshold drastically to catch the faintest road signals
+    base_mask = (full_prob_map > 0.20).astype(np.uint8)
+    
+    # 2. Dilation: Forcibly expand the surviving pixels so broken segments merge
+    kernel_dilate = np.ones((5, 5), np.uint8)
+    dilated_mask = cv2.dilate(base_mask, kernel_dilate, iterations=1)
+    
+    # 3. Heavy Closing: Bridge any remaining large gaps between the thickened lines
+    kernel_close = np.ones((9, 9), np.uint8)
+    closed_mask = cv2.morphologyEx(dilated_mask, cv2.MORPH_CLOSE, kernel_close, iterations=1)
+    
+    # 4. Smart Area Filtering: Delete the extra background noise we just picked up
+    num_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(closed_mask, connectivity=8)
+    
+    cleaned_mask = np.zeros_like(closed_mask)
+    # Because we thickened all the lines, true roads will have a much higher pixel count.
+    # We increase the minimum area to 300 to aggressively delete isolated noise blobs.
+    MIN_AREA = 300  
+    
+    for i in range(1, num_labels): # Skip label 0 (background)
+        if stats[i, cv2.CC_STAT_AREA] >= MIN_AREA:
+            cleaned_mask[labels == i] = 1
+            
+    final_pred_mask = cleaned_mask.astype(np.float32)
+    
+    # Visualization Formatting
+    fig, axs = plt.subplots(1, 3, figsize=(18, 6))
+    
+    axs[0].imshow(original_image)
+    axs[0].set_title(f"1. Native Resolution Input ({w}x{h})", fontsize=14)
+    axs[0].axis("off")
+    
+    axs[1].imshow(gt_mask, cmap="gray")
+    axs[1].set_title("2. Ground Truth Mask", fontsize=14)
+    axs[1].axis("off")
+    
+    axs[2].imshow(final_pred_mask, cmap="magma") 
+    axs[2].set_title("3. Tiled Hybrid Prediction", fontsize=14, fontweight="bold", color="darkred")
+    axs[2].axis("off")
+    
+    plt.tight_layout()
+    plt.show()
